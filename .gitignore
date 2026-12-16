@@ -1,4 +1,8 @@
 .env
+
+# Frontend React (Vite)
+frontend/node_modules/
+frontend/.vite/
 __pycache__/
 *.pyc
 .venv/
@@ -7,3 +11,4 @@ caddy/certs/
 
 # IDE JetBrains
 .idea/
+docs/sujet-j5.pdf
