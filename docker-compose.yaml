@@ -31,6 +31,9 @@ services:
       # production par défaut (cookie Secure actif) ; mettre "development" pour un
       # test local sans HTTPS de confiance.
       APP_ENV: ${APP_ENV:-production}
+      # Clé de chiffrement AES-256-GCM du champ sensible (téléphone). HORS du code
+      # et HORS de la base : lue ici depuis l'environnement. Format "1:<base64 32o>".
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY}
     depends_on:
       db:
         condition: service_healthy

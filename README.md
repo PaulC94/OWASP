@@ -805,28 +805,40 @@ l'ordre, la **rotation d'abord** (la fuite est immédiate et irréversible) :
 Le piège : « je supprime le secret dans un nouveau commit » ne suffit jamais — l'ancien
 commit le contient toujours. Un secret est compromis dès qu'il a touché le dépôt.
 
-### Interface web (console de démo)
+### Interface web — frontend React (console de démo)
 
-Hermes a maintenant un **front cliquable** servi en même origine que l'API
-(`app/static/` : `index.html`, `app.css`, `app.js`), monté sur `/static` et servi
-à la racine `/`. Même origine = les cookies de session partent seuls, la CSP, le
-CORS strict et les en-têtes s'appliquent, et le JS est chargé depuis `'self'`
-(conforme à `script-src 'self'`, aucun script inline).
+Le front est une **application React (Vite)**, dont le code source vit dans
+[`frontend/`](frontend/). Le build est écrit dans `app/static/` et **servi en même
+origine** que l'API par FastAPI (monté sur `/static`, `index.html` à la racine `/`).
+Même origine = les cookies de session partent seuls, la CSP, le CORS strict et les
+en-têtes s'appliquent, et les scripts sont chargés depuis `'self'` (bundle externe,
+**aucun script inline** → conforme à `script-src 'self'`).
 
-La console montre, en direct, les défenses à l'œuvre :
-- **Inscription / connexion** (avec révélation du champ 2FA si activée) ;
-- **Tableau de bord** : grille d'état de sécurité (HTTPS, hachage, session durcie,
-  CSRF, 2FA, rôle serveur) ;
-- **Mes notes** : création / édition (écritures protégées par le jeton CSRF,
-  propriété vérifiée côté serveur) ;
-- **Sécurité & 2FA** : activation TOTP avec **QR code** (`GET /auth/2fa/qr.png`) et
-  codes de secours ;
-- **Administration** : liste des comptes, visible seulement pour le rôle `admin`.
+Reconstruire le front après une modif de `frontend/` :
 
-Endpoints ajoutés pour le front : `GET /notes` (liste des notes de l'utilisateur),
-`GET /auth/2fa/qr.png` (QR du secret TOTP), et `/auth/me` expose désormais
-`totp_enabled`. `verify_password` renvoie proprement `False` pour un compte sans
-hash (plus d'erreur 500).
+```bash
+cd frontend && npm install && npm run build   # écrit dans ../app/static
+```
+
+La console couvre **les 8 briques** du livrable :
+
+| # | Brique | Où, dans l'app |
+|---|---|---|
+| 01 | Comptes (inscription / connexion / déconnexion) | onglet Connexion, `/auth/*` |
+| 02 | Deux rôles + page admin réservée | onglet **Administration** (admin seul), `/admin/users` |
+| 03 | Ressource à soi (CRUD complet, dont **suppression**) | onglet **Mes notes**, `/notes` (POST/GET/PUT/DELETE) |
+| 04 | **Texte partagé**, lu par les autres | onglet **Mur partagé**, `/messages` |
+| 05 | Recherche (filtre base) | onglet **Recherche**, `/api/search` |
+| 06 | Upload (avatar / pièce jointe) | onglet **Profil**, `/upload` |
+| 07 | API JSON (≥ 2 routes) | toute l'API (voir Swagger `/docs`) |
+| 08 | **Champ sensible chiffré** (AES-256-GCM) | onglet **Profil** → Téléphone, `/auth/profile` |
+
+Le **champ sensible** (téléphone) est **chiffré au repos en AES-256-GCM**
+([`app/crypto.py`](app/crypto.py)) : clé **hors du code** (variable d'environnement
+`ENCRYPTION_KEY`), **IV neuf** à chaque chiffrement, étiquette d'intégrité GCM, et
+**version de clé** stockée pour la rotation. La base ne contient que le chiffré ;
+seul le propriétaire le relit déchiffré (`GET /auth/profile`), et `/auth/me` n'en
+expose qu'une version **masquée**.
 
 **Comptes de démo** (locaux, seedés, sans valeur réelle — pour la démo uniquement) :
 

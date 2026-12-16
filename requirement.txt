@@ -6,3 +6,4 @@ python-multipart
 argon2-cffi
 pyotp
 qrcode[pil]
+cryptography

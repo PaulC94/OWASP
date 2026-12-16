@@ -42,6 +42,17 @@ psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<-E
         body     TEXT NOT NULL DEFAULT ''
     );
 
+    -- Texte PARTAGÉ : écrit par un utilisateur, lu par tous (mur public).
+    CREATE TABLE IF NOT EXISTS messages (
+        id         BIGSERIAL PRIMARY KEY,
+        author_id  BIGINT NOT NULL REFERENCES users(id),
+        body       TEXT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+
+    -- Champ SENSIBLE chiffré au repos (AES-256-GCM) : on ne stocke que le chiffré.
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS phone_enc TEXT;
+
     -- Compte applicatif : LOGIN simple, NOSUPERUSER, NOCREATEDB, NOCREATEROLE.
     DO \$\$
     BEGIN
@@ -58,11 +69,15 @@ psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<-E
     GRANT USAGE ON SCHEMA public TO ${APP_DB_USER};
     GRANT SELECT, INSERT ON users TO ${APP_DB_USER};
     GRANT USAGE, SELECT ON SEQUENCE users_id_seq TO ${APP_DB_USER};
-    GRANT SELECT, INSERT, UPDATE ON notes TO ${APP_DB_USER};
+    -- Notes : la ressource possédée a un CRUD complet (dont DELETE = suppression).
+    GRANT SELECT, INSERT, UPDATE, DELETE ON notes TO ${APP_DB_USER};
     GRANT USAGE, SELECT ON SEQUENCE notes_id_seq TO ${APP_DB_USER};
     GRANT SELECT, INSERT, UPDATE ON backup_codes TO ${APP_DB_USER};
     GRANT USAGE, SELECT ON SEQUENCE backup_codes_id_seq TO ${APP_DB_USER};
-    -- UPDATE limité AUX COLONNES 2FA (pas de droit d'écrire role/email/hash).
-    GRANT UPDATE (totp_secret, totp_enabled) ON users TO ${APP_DB_USER};
-    -- Pas de DROP, pas de DELETE, pas de création de table, pas de superuser.
+    -- Messages partagés : lire et écrire (pas de DELETE : on ne réécrit pas le mur).
+    GRANT SELECT, INSERT ON messages TO ${APP_DB_USER};
+    GRANT USAGE, SELECT ON SEQUENCE messages_id_seq TO ${APP_DB_USER};
+    -- UPDATE limité AUX COLONNES 2FA + téléphone chiffré (pas role/email/hash).
+    GRANT UPDATE (totp_secret, totp_enabled, phone_enc) ON users TO ${APP_DB_USER};
+    -- Pas de DROP, pas de création de table, pas de superuser.
 EOSQL

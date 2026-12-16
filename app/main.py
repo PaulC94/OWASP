@@ -26,6 +26,11 @@ from app.db import (
     get_note,
     list_notes_by_owner,
     update_note,
+    delete_note,
+    create_message,
+    list_messages,
+    set_user_phone_enc,
+    get_user_phone_enc,
     set_totp_secret,
     enable_totp,
     disable_totp,
@@ -34,6 +39,7 @@ from app.db import (
     get_unused_backup_codes,
     mark_backup_code_used,
 )
+from app import crypto
 from app.storage import UPLOAD_DIR, save_upload, UploadError
 from app.auth import (
     hash_password,
@@ -336,7 +342,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=sorted(ALLOWED_ORIGINS),   # origines exactes, pas de wildcard
     allow_credentials=True,                   # sûr car la liste est exacte (pas de "*")
-    allow_methods=["GET", "POST", "PUT"],
+    allow_methods=["GET", "POST", "PUT", "DELETE"],
     allow_headers=["Content-Type", "X-CSRF-Token"],
 )
 
@@ -365,6 +371,9 @@ def me(hermes_session: str = Cookie(None)):
     # On expose aussi l'état 2FA (pas le secret) pour l'affichage côté front.
     totp = get_totp(uid)
     user["totp_enabled"] = bool(totp and totp["totp_enabled"])
+    # Champ sensible : on n'expose JAMAIS le clair ici, seulement un masque.
+    enc = get_user_phone_enc(uid)
+    user["phone_masked"] = crypto.mask(crypto.decrypt(enc)) if enc else None
     return {"user": user}
 
 
@@ -509,6 +518,61 @@ def update_my_note(note_id: int, user: dict = Depends(current_user),
     return {"note": update_note(note_id, title, body)}
 
 
+@app.delete("/notes/{note_id}", dependencies=[Depends(csrf_protect)])
+def delete_my_note(note_id: int, user: dict = Depends(current_user)):
+    # Suppression (brique « ressource à soi » : CRUD complet). Protégée CSRF,
+    # et la PROPRIÉTÉ est vérifiée avant de supprimer : l'id d'autrui → 404.
+    _load_owned_note(note_id, user)
+    delete_note(note_id)
+    return {"deleted": True, "id": note_id}
+
+
+# ---------------------------------------------------------------------------
+# Texte PARTAGÉ (mur public) : un utilisateur écrit, les AUTRES lisent.
+# Lecture réservée aux utilisateurs connectés ; l'écriture est protégée CSRF.
+# La sortie est renvoyée en JSON (le front l'affiche en TEXTE, jamais en HTML).
+# ---------------------------------------------------------------------------
+@app.get("/messages")
+def get_messages(user: dict = Depends(current_user)):
+    return {"messages": list_messages()}
+
+
+@app.post("/messages", dependencies=[Depends(csrf_protect)])
+def post_message(user: dict = Depends(current_user), body: str = Body(..., embed=True)):
+    body = (body or "").strip()
+    if not body:
+        raise HTTPException(status_code=400, detail="message vide")
+    if len(body) > 500:
+        raise HTTPException(status_code=400, detail="message trop long (500 caractères max)")
+    return {"message": create_message(user["id"], body)}
+
+
+# ---------------------------------------------------------------------------
+# Champ SENSIBLE chiffré au repos (AES-256-GCM) : le numéro de téléphone.
+# En base on ne stocke QUE le chiffré (phone_enc). L'app le déchiffre pour son
+# propriétaire ; /auth/me n'expose qu'une version MASQUÉE.
+# ---------------------------------------------------------------------------
+@app.get("/auth/profile")
+def get_profile(user: dict = Depends(current_user)):
+    """Renvoie au PROPRIÉTAIRE son téléphone déchiffré (preuve du round-trip)."""
+    enc = get_user_phone_enc(user["id"])
+    phone = crypto.decrypt(enc) if enc else None
+    return {"phone": phone, "phone_set": enc is not None}
+
+
+@app.put("/auth/profile", dependencies=[Depends(csrf_protect)])
+def update_profile(user: dict = Depends(current_user), phone: str = Body(..., embed=True)):
+    """Chiffre le téléphone (AES-256-GCM) AVANT de l'écrire en base."""
+    phone = (phone or "").strip()
+    if not phone:
+        set_user_phone_enc(user["id"], None)   # champ vidé
+        return {"phone": None, "phone_masked": None}
+    if len(phone) > 32:
+        raise HTTPException(status_code=400, detail="numéro trop long")
+    set_user_phone_enc(user["id"], crypto.encrypt(phone))  # chiffré avant écriture
+    return {"phone_masked": crypto.mask(phone)}
+
+
 @app.post("/upload")
 async def upload(file: UploadFile):
     """Upload verrouillé : liste blanche, contenu vérifié, renommage, taille max.
@@ -575,6 +639,17 @@ _EXTRA_RESPONSES = {
     ("put", "/notes/{note_id}"): {401: "non connecté",
                                   403: "jeton CSRF manquant/invalide",
                                   404: "note introuvable, ou pas à vous"},
+    ("delete", "/notes/{note_id}"): {401: "non connecté",
+                                     403: "jeton CSRF manquant/invalide",
+                                     404: "note introuvable, ou pas à vous"},
+    ("get", "/messages"): {401: "non connecté"},
+    ("post", "/messages"): {400: "message vide ou trop long",
+                            401: "non connecté",
+                            403: "jeton CSRF manquant/invalide"},
+    ("get", "/auth/profile"): {401: "non connecté"},
+    ("put", "/auth/profile"): {400: "numéro invalide",
+                               401: "non connecté",
+                               403: "jeton CSRF manquant/invalide"},
     ("post", "/upload"): {400: "fichier refusé (type, contenu ou taille)"},
     ("get", "/files/{file_id}"): {404: "introuvable"},
 }
@@ -587,6 +662,9 @@ _PROTECTED = {
     ("post", "/auth/2fa/confirm"), ("post", "/auth/2fa/disable"),
     ("post", "/notes"), ("get", "/notes"),
     ("get", "/notes/{note_id}"), ("put", "/notes/{note_id}"),
+    ("delete", "/notes/{note_id}"),
+    ("get", "/messages"), ("post", "/messages"),
+    ("get", "/auth/profile"), ("put", "/auth/profile"),
 }
 
 

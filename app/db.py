@@ -124,6 +124,54 @@ def update_note(note_id: int, title: str, body: str):
         return row
 
 
+def delete_note(note_id: int):
+    """Supprime une note (la propriété est vérifiée côté API avant l'appel)."""
+    with _connect() as conn, conn.cursor() as cur:
+        cur.execute("DELETE FROM notes WHERE id = %s", (note_id,))
+        conn.commit()
+
+
+# --- Texte PARTAGÉ : un message écrit par un utilisateur, lu par tous les
+#     utilisateurs connectés (mur public). On garde le lien vers l'auteur. ---
+def create_message(author_id: int, body: str):
+    with _connect() as conn, conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO messages (author_id, body) VALUES (%s, %s) "
+            "RETURNING id, author_id, body, created_at",
+            (author_id, body),
+        )
+        row = cur.fetchone()
+        conn.commit()
+        return row
+
+
+def list_messages(limit: int = 100):
+    """Liste les messages partagés, avec le nom de l'auteur (jointure)."""
+    with _connect() as conn, conn.cursor() as cur:
+        cur.execute(
+            "SELECT m.id, m.body, m.created_at, u.display_name AS author "
+            "FROM messages m JOIN users u ON u.id = m.author_id "
+            "ORDER BY m.id DESC LIMIT %s",
+            (limit,),
+        )
+        return cur.fetchall()
+
+
+# --- Champ SENSIBLE chiffré au repos (AES-256-GCM). On ne stocke que le
+#     chiffré ; le déchiffrement se fait dans l'app, avec la clé de l'environnement. ---
+def set_user_phone_enc(user_id: int, phone_enc: str | None):
+    with _connect() as conn, conn.cursor() as cur:
+        cur.execute("UPDATE users SET phone_enc = %s WHERE id = %s", (phone_enc, user_id))
+        conn.commit()
+
+
+def get_user_phone_enc(user_id: int):
+    with _connect() as conn, conn.cursor() as cur:
+        cur.execute("SELECT phone_enc FROM users WHERE id = %s", (user_id,))
+        row = cur.fetchone()
+        return row["phone_enc"] if row else None
+
+
 def set_totp_secret(user_id: int, secret: str):
     """Enregistre le secret TOTP (pas encore activé) pour l'utilisateur."""
     with _connect() as conn, conn.cursor() as cur:
