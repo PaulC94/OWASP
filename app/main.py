@@ -10,6 +10,7 @@ import qrcode
 
 from fastapi import FastAPI, Request, Response, UploadFile, HTTPException, Body, Cookie, Depends
 from fastapi.openapi.utils import get_openapi
+from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.responses import HTMLResponse, JSONResponse, FileResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
@@ -83,6 +84,12 @@ app = FastAPI(
         "on peut tester l'API sans ouvrir le code."
     ),
     debug=DEBUG,
+    # Les docs par défaut de FastAPI chargent Swagger-UI depuis un CDN
+    # (cdn.jsdelivr.net), ce que notre CSP `script-src 'self'` bloque → page
+    # blanche. On les désactive ici et on sert une page /docs faite maison qui
+    # charge Swagger-UI depuis NOTRE origine (app/static/vendor/swagger).
+    docs_url=None,
+    redoc_url=None,
 )
 
 
@@ -140,6 +147,23 @@ SECURITY_HEADERS = {
 }
 
 
+# La page /docs (Swagger-UI) a besoin d'exécuter son petit script d'INITIALISATION
+# inline (SwaggerUIBundle({...})). On l'autorise UNIQUEMENT sur cette page de
+# documentation — ce n'est pas l'app — via une CSP dédiée ; le reste du site garde
+# `script-src 'self'` strict. Le gros du code (swagger-ui-bundle.js) reste servi
+# depuis 'self'. frame-ancestors/base-uri/etc. restent verrouillés.
+CSP_DOCS = (
+    "default-src 'self'; "
+    "script-src 'self' 'unsafe-inline'; "
+    "style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data:; "
+    "object-src 'none'; "
+    "base-uri 'self'; "
+    "form-action 'self'; "
+    "frame-ancestors 'none'"
+)
+
+
 @app.middleware("http")
 async def security_headers(request: Request, call_next):
     """Pose les en-têtes de sécurité (CSP, nosniff, Referrer-Policy, Permissions-Policy…)
@@ -147,7 +171,24 @@ async def security_headers(request: Request, call_next):
     response = await call_next(request)
     for name, value in SECURITY_HEADERS.items():
         response.headers[name] = value
+    # Seule la page de documentation Swagger assouplit script-src (init inline).
+    if request.url.path == "/docs":
+        response.headers["Content-Security-Policy"] = CSP_DOCS
     return response
+
+
+@app.get("/docs", include_in_schema=False)
+def swagger_ui():
+    """Swagger-UI servi depuis NOTRE origine (aucun CDN), compatible avec la CSP.
+
+    Les fichiers swagger-ui-bundle.js / swagger-ui.css sont dans
+    app/static/vendor/swagger/ et chargés en 'self'."""
+    return get_swagger_ui_html(
+        openapi_url="/openapi.json",
+        title="Hermès — API (Swagger)",
+        swagger_js_url="/static/vendor/swagger/swagger-ui-bundle.js",
+        swagger_css_url="/static/vendor/swagger/swagger-ui.css",
+    )
 
 
 @app.get("/", response_class=HTMLResponse)
