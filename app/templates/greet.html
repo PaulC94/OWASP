@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="fr">
+  <head><meta charset="utf-8"><title>Hermes — bonjour</title></head>
+  <body style="font-family:system-ui;background:#0f172a;color:#e2e8f0;padding:3rem">
+    <h1>Bonjour, {{ name }} 👋</h1>
+    {# {{ name }} est AUTO-ÉCHAPPÉ par Jinja2 : < > " & deviennent des entités. #}
+    {# La donnée sort donc en TEXTE, jamais interprétée comme du HTML. #}
+    <p style="color:#94a3b8">Ce nom est affiché comme du texte, pas comme du HTML.</p>
+  </body>
+</html>

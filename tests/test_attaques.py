@@ -1,0 +1,77 @@
+"""Tests d'attaque automatisés contre Hermes.
+
+Chaque test envoie une VRAIE charge d'attaque et vérifie qu'elle échoue de façon
+PROPRE — c'est-à-dire que la défense a produit un résultat SAIN précis, pas juste
+que l'endpoint « n'a pas planté ». Pour le prouver, chaque attaque est doublée
+d'un CONTRÔLE POSITIF : une entrée bénigne qui, elle, doit réussir. Si la défense
+était cassée (ou absente), l'assertion sur le résultat sain échouerait — le test
+passerait au rouge, pas au vert.
+
+Lancer :  BASE_URL=http://127.0.0.1:8000 pytest -q tests/
+"""
+import base64
+import os
+
+import httpx
+
+BASE_URL = os.environ.get("BASE_URL", "http://127.0.0.1:8000")
+
+# PNG 1x1 valide (pour les contrôles positifs d'upload).
+VALID_PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAAAAgABc3UBGAAAAABJRU5ErkJggg=="
+)
+
+
+def client():
+    return httpx.Client(base_url=BASE_URL, timeout=10)
+
+
+def test_injection_sql_donne_un_resultat_sain():
+    """SQLi : la charge est traitée comme une donnée, pas comme du code SQL."""
+    with client() as c:
+        attaque = c.get("/api/users/lookup", params={"email": "' OR '1'='1"})
+        # Attaque échouée = résultat SAIN et précis, pas une erreur ni un dump :
+        assert attaque.status_code == 200          # pas de 500 : l'app n'a pas cassé
+        body = attaque.json()
+        assert body["found"] is False              # la charge ne matche AUCUN compte
+        assert body["user"] is None                # aucune donnée renvoyée
+
+        # Contrôle positif : un vrai e-mail EST trouvé -> l'endpoint marche vraiment,
+        # donc le "found: false" ci-dessus vient bien de la défense, pas d'une panne.
+        ok = c.get("/api/users/lookup", params={"email": "alice@hermes.local"})
+        assert ok.json()["found"] is True
+
+
+def test_xss_ressort_echappee():
+    """XSS : la charge ressort ÉCHAPPÉE, le navigateur ne crée aucune balise."""
+    payload = "<img src=x onerror=alert(1)>"
+    with client() as c:
+        r = c.get("/greet", params={"name": payload})
+        assert r.status_code == 200
+        # Attaque échouée = la charge BRUTE n'apparaît pas dans le HTML...
+        assert payload not in r.text
+        # ...et on la retrouve sous forme échappée (sortie en texte) :
+        assert "&lt;img src=x onerror=alert(1)&gt;" in r.text
+
+        # Contrôle positif : un nom normal s'affiche bien (l'endpoint rend la donnée).
+        ok = c.get("/greet", params={"name": "Alice"})
+        assert "Alice" in ok.text
+
+
+def test_upload_interdit_est_refuse():
+    """Upload : un script renommé en .jpg est refusé (contenu vérifié)."""
+    script_php = b"<?php system($_GET['c']); ?>"
+    with client() as c:
+        attaque = c.post(
+            "/upload",
+            files={"file": ("shell.jpg", script_php, "image/jpeg")},
+        )
+        # Attaque échouée = refus explicite (400), pas un 200 "silencieux".
+        assert attaque.status_code == 400
+        assert "accepted" not in attaque.text
+
+        # Contrôle positif : un VRAI png est accepté -> l'upload fonctionne,
+        # donc le refus ci-dessus est bien un choix de la défense.
+        ok = c.post("/upload", files={"file": ("photo.png", VALID_PNG, "image/png")})
+        assert ok.status_code == 200
+        assert ok.json()["accepted"] is True

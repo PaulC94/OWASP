@@ -2,3 +2,8 @@
 __pycache__/
 *.pyc
 .venv/
+# Certificats/clés TLS locaux (mkcert) — jamais commiter une clé privée
+caddy/certs/
+
+# IDE JetBrains
+.idea/

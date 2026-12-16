@@ -2,11 +2,17 @@ services:
   db:
     image: postgres:16
     environment:
+      # Compte administrateur : sert à créer le schéma et le compte applicatif.
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB}
+      # Compte applicatif au moindre privilège (lu par le script d'init).
+      APP_DB_USER: ${APP_DB_USER}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD}
     volumes:
       - pgdata:/var/lib/postgresql/data
+      # Scripts exécutés au premier démarrage (volume vide) : schéma + rôle moindre privilège.
+      - ./db/init:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
       interval: 5s
@@ -15,13 +21,37 @@ services:
 
   app:
     build: .
+    # L'app n'est plus exposée en clair : Caddy est le point d'entrée (HTTPS).
+    # Elle reste joignable en 8000 uniquement sur la loopback, pour les tests.
     ports:
       - "127.0.0.1:8000:8000"
     environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      # L'app se connecte avec le compte APPLICATIF (moindre privilège), pas l'admin.
+      DATABASE_URL: postgresql://${APP_DB_USER}:${APP_DB_PASSWORD}@db:5432/${POSTGRES_DB}
+      # production par défaut (cookie Secure actif) ; mettre "development" pour un
+      # test local sans HTTPS de confiance.
+      APP_ENV: ${APP_ENV:-production}
     depends_on:
       db:
         condition: service_healthy
 
+  # Reverse proxy TLS : sert l'app en HTTPS avec des certificats mkcert,
+  # redirige HTTP -> HTTPS et ajoute l'en-tête Strict-Transport-Security (HSTS).
+  caddy:
+    image: caddy:2
+    ports:
+      - "127.0.0.1:80:80"
+      - "127.0.0.1:443:443"
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      # Certificats mkcert (générés localement, hors git). Voir README.
+      - ./caddy/certs:/certs:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - app
+
 volumes:
   pgdata:
+  caddy_data:
+  caddy_config:

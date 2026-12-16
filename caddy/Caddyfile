@@ -1,0 +1,17 @@
+{
+	# Local : pas d'ACME/Let's Encrypt, on fournit nos propres certificats mkcert.
+	# On gère la redirection HTTP->HTTPS nous-mêmes (bloc http:// ci-dessous).
+	auto_https disable_redirects
+}
+
+# Site HTTPS : certificats mkcert, en-tête HSTS, proxy vers l'app FastAPI.
+localhost:443 {
+	tls /certs/localhost+2.pem /certs/localhost+2-key.pem
+	header Strict-Transport-Security "max-age=31536000; includeSubDomains"
+	reverse_proxy app:8000
+}
+
+# Tout le trafic HTTP est redirigé en HTTPS (301).
+http://localhost:80 {
+	redir https://localhost{uri} permanent
+}
