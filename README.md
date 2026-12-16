@@ -31,7 +31,7 @@ Le fichier `.env` n'est **jamais** versionné (voir `.gitignore`).
   *pourquoi* (pas seulement le *comment*) ; testé chaque route à la main (bons codes
   400/401/403/404/429, messages d'erreur sans SQL ni trace) ; rejoué les attaques en
   labo (Juice Shop, DVWA) pour confirmer que la parade tient ; déposé chaque preuve
-  dans la Forteresse. *(À ajuster avec les mots de ton groupe.)*
+  dans la Forteresse.
 ## Sécurité
 
 ### Carte des menaces (Rempart 1)
