@@ -162,7 +162,9 @@ jobs:
             sleep 2
           done
       - name: ZAP baseline
-        uses: zaproxy/action-baseline@v0.12.0
+        # v0.15 : utilise actions/upload-artifact@v4 (l'ancienne API d'artefacts,
+        # embarquée par v0.12, est coupée côté GitHub → "Create Artifact Container 400").
+        uses: zaproxy/action-baseline@v0.15.0
         with:
           target: "http://127.0.0.1:8000"
           rules_file_name: ".zap/rules.tsv"
