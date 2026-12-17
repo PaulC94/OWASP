@@ -167,7 +167,8 @@ jobs:
           target: "http://127.0.0.1:8000"
           rules_file_name: ".zap/rules.tsv"
           cmd_options: "-a"
-          fail_action: false   # rapport informatif ; le tri se fait dans .zap/rules.tsv
+          fail_action: false            # rapport informatif ; le tri se fait dans .zap/rules.tsv
+          allow_issue_writing: false    # pas d'issue GitHub auto (évite d'exiger issues:write)
       - name: Logs de l'app (journal de sécurité)
         if: always()
         run: docker compose logs app || true
