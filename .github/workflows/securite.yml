@@ -131,7 +131,7 @@ jobs:
             sleep 2
           done
       - name: ZAP baseline
-        uses: zaproxy/action-baseline@v0.12.0
+        uses: zaproxy/action-baseline@v0.15.0
         with:
           target: "http://127.0.0.1:8000"
           rules_file_name: ".zap/rules.tsv"
