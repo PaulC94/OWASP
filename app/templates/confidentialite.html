@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Hermès — Confidentialité</title>
+  </head>
+  <body style="font-family:system-ui,sans-serif;background:#0f172a;color:#e2e8f0;line-height:1.6;max-width:760px;margin:0 auto;padding:3rem 1.5rem">
+    <p style="color:#94a3b8;font-size:.9rem"><a href="/" style="color:#38bdf8">← Retour</a></p>
+    <h1>Confidentialité &amp; données personnelles</h1>
+    <p style="color:#94a3b8">Hermès applique la <strong>minimisation</strong> : on ne collecte que ce qui est
+      nécessaire au fonctionnement du compte, rien pour du traçage ni de la publicité.</p>
+
+    <h2>Données que nous conservons</h2>
+    <table style="width:100%;border-collapse:collapse;font-size:.95rem">
+      <thead>
+        <tr style="text-align:left;border-bottom:1px solid #334155">
+          <th style="padding:.5rem 0">Donnée</th><th>Pourquoi</th><th>Protection</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr style="border-bottom:1px solid #1e293b">
+          <td style="padding:.5rem .5rem .5rem 0">Adresse e-mail</td>
+          <td>Identifier le compte, se connecter</td>
+          <td>Accès restreint</td>
+        </tr>
+        <tr style="border-bottom:1px solid #1e293b">
+          <td style="padding:.5rem .5rem .5rem 0">Nom d'affichage</td>
+          <td>Vous identifier dans l'app</td>
+          <td>—</td>
+        </tr>
+        <tr style="border-bottom:1px solid #1e293b">
+          <td style="padding:.5rem .5rem .5rem 0">Mot de passe</td>
+          <td>Authentification</td>
+          <td><strong>Haché</strong> (Argon2id), jamais stocké en clair</td>
+        </tr>
+        <tr style="border-bottom:1px solid #1e293b">
+          <td style="padding:.5rem .5rem .5rem 0">Téléphone (optionnel)</td>
+          <td>Coordonnée de contact</td>
+          <td><strong>Chiffré au repos</strong> (AES-256-GCM)</td>
+        </tr>
+        <tr style="border-bottom:1px solid #1e293b">
+          <td style="padding:.5rem .5rem .5rem 0">Secret &amp; codes 2FA</td>
+          <td>Double authentification</td>
+          <td>Codes de secours hachés, à usage unique</td>
+        </tr>
+        <tr style="border-bottom:1px solid #1e293b">
+          <td style="padding:.5rem .5rem .5rem 0">Notes &amp; messages</td>
+          <td>Contenus que vous créez</td>
+          <td>Notes privées (propriété vérifiée)</td>
+        </tr>
+      </tbody>
+    </table>
+    <p style="color:#94a3b8;font-size:.9rem">Nous n'utilisons <strong>aucun cookie tiers</strong> ni traceur :
+      un seul cookie de session, strictement technique (HttpOnly, SameSite).</p>
+
+    <h2>Base légale &amp; durée de conservation</h2>
+    <p>Le traitement repose sur l'<strong>exécution du service</strong> (le contrat d'usage du compte),
+      pas sur une case de consentement. Vos données sont conservées <strong>tant que votre compte existe</strong>.
+      À la suppression du compte, elles sont <strong>effacées</strong> — pas simplement masquées.</p>
+
+    <h2>Votre droit à l'effacement</h2>
+    <p>Vous pouvez supprimer votre compte à tout moment. L'effacement est <strong>réel et définitif</strong> :
+      il supprime en base vos notes, vos codes de secours, vos messages, votre téléphone chiffré, votre
+      secret 2FA et la ligne de votre compte, en une seule opération atomique (tout ou rien).</p>
+    <p style="color:#94a3b8;font-size:.9rem">Techniquement : <code>DELETE /auth/me</code>, protégé par jeton
+      anti-CSRF et <strong>re-confirmation de votre mot de passe</strong> (une session volée ne suffit pas à effacer le compte).</p>
+
+    <h2>Contact</h2>
+    <p style="color:#94a3b8">Pour toute question sur vos données : l'équipe Hermès ·
+      <a href="mailto:contact@hermes.local" style="color:#38bdf8">contact@hermes.local</a></p>
+
+    <p style="color:#64748b;font-size:.8rem;margin-top:3rem">Hermès · projet pédagogique « La Forteresse » — démonstration locale.</p>
+  </body>
+</html>

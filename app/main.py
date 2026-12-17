@@ -28,6 +28,8 @@ from app.db import (
     list_notes_by_owner,
     update_note,
     delete_note,
+    get_password_hash,
+    delete_account,
     create_message,
     list_messages,
     set_user_phone_enc,
@@ -191,6 +193,30 @@ def swagger_ui():
     )
 
 
+# ---------------------------------------------------------------------------
+# Autorisation : le rôle est vérifié CÔTÉ SERVEUR, rechargé depuis la base.
+# On ne fait jamais confiance à un rôle qui viendrait du client (cookie, header,
+# champ JSON) : seul le rôle stocké en base fait foi. (Défini tôt pour servir de
+# dépendance à toutes les routes qui suivent, /api/* comprises.)
+# ---------------------------------------------------------------------------
+def current_user(hermes_session: str = Cookie(None)):
+    """Résout l'utilisateur à partir de la session serveur, ou 401."""
+    uid = session_user_id(hermes_session)
+    if not uid:
+        raise HTTPException(status_code=401, detail="non connecté")
+    user = get_user_by_id(uid)  # relecture du rôle en base (source autoritaire)
+    if not user:
+        raise HTTPException(status_code=401, detail="non connecté")
+    return user
+
+
+def require_admin(user: dict = Depends(current_user)):
+    """Laisse passer seulement un rôle 'admin' (vérifié en base), sinon 403."""
+    if user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="accès réservé aux administrateurs")
+    return user
+
+
 @app.get("/", response_class=HTMLResponse)
 def home():
     """Sert l'interface web (SPA) de Hermes, en même origine que l'API."""
@@ -201,11 +227,13 @@ def home():
 def boom():
     """Route de démonstration : déclenche une erreur serveur réelle.
 
-    Elle laisse échapper une exception (division par zéro + secret). Le
-    gestionnaire global la transforme en réponse neutre et journalise le détail.
+    Le gestionnaire global la transforme en réponse NEUTRE côté client et
+    journalise la pile d'appels côté serveur, AVEC un identifiant de requête.
+    On NE met JAMAIS de secret (mot de passe, clé, jeton) dans un message
+    d'erreur : une exception peut finir dans les journaux, un agrégateur de logs
+    ou un ticket — le secret ne doit pas voyager avec.
     """
-    secret = os.environ.get("POSTGRES_PASSWORD", "???")
-    raise RuntimeError(f"connexion DB impossible (mot de passe={secret}) — DÉTAIL SENSIBLE")
+    raise RuntimeError("échec simulé d'une dépendance interne (démonstration d'erreur serveur)")
 
 
 @app.get("/health")
@@ -230,19 +258,22 @@ def greet(request: Request, name: str = "anonyme"):
 
 
 @app.get("/api/users/lookup")
-def users_lookup(email: str):
+def users_lookup(email: str, caller: dict = Depends(current_user)):
     """Recherche un compte par e-mail via une requête paramétrée.
 
-    Essayez ?email=' OR '1'='1 : la chaîne est traitée comme un e-mail littéral,
-    donc found=false. Aucune injection possible.
+    Réservée aux utilisateurs CONNECTÉS : sans ce verrou, l'endpoint était un
+    oracle d'énumération (found=true/false révèle l'existence d'un compte à
+    n'importe qui). Essayez ?email=' OR '1'='1 : la chaîne est traitée comme un
+    e-mail littéral, donc found=false. Aucune injection possible.
     """
     user = find_user_by_email(email)
     return {"found": user is not None, "user": user}
 
 
 @app.get("/api/search")
-def search(q: str):
-    """Recherche de comptes par nom (paramétrée). Défi bonus."""
+def search(q: str, caller: dict = Depends(current_user)):
+    """Recherche de comptes par nom (paramétrée). Réservée aux CONNECTÉS :
+    la liste des membres n'est plus exposée sans authentification."""
     return {"query": q, "results": search_users(q)}
 
 
@@ -418,27 +449,38 @@ def me(hermes_session: str = Cookie(None)):
     return {"user": user}
 
 
-# ---------------------------------------------------------------------------
-# Autorisation : le rôle est vérifié CÔTÉ SERVEUR, rechargé depuis la base.
-# On ne fait jamais confiance à un rôle qui viendrait du client (cookie, header,
-# champ JSON) : seul le rôle stocké en base fait foi.
-# ---------------------------------------------------------------------------
-def current_user(hermes_session: str = Cookie(None)):
-    """Résout l'utilisateur à partir de la session serveur, ou 401."""
-    uid = session_user_id(hermes_session)
-    if not uid:
-        raise HTTPException(status_code=401, detail="non connecté")
-    user = get_user_by_id(uid)  # relecture du rôle en base (source autoritaire)
-    if not user:
-        raise HTTPException(status_code=401, detail="non connecté")
-    return user
+@app.delete("/auth/me", dependencies=[Depends(csrf_protect)])
+def delete_my_account(
+    response: Response,
+    user: dict = Depends(current_user),
+    password: str = Body(..., embed=True),
+    hermes_session: str = Cookie(None),
+):
+    """RGPD — droit à l'effacement : supprime le compte ET TOUTES ses données.
+
+    « Effacer pour de vrai » : pas un drapeau « supprimé » qui garderait les
+    données, mais un VRAI effacement en base (notes, codes de secours, messages,
+    téléphone chiffré, secret 2FA, et la ligne du compte), en une transaction.
+
+    Deux verrous, car l'action est destructrice et irréversible :
+      - csrf_protect (jeton + Origin), comme toute requête qui modifie ;
+      - RE-CONFIRMATION par mot de passe : on prouve à nouveau que c'est bien le
+        propriétaire. Une session volée, seule, ne permet pas d'effacer le compte.
+    """
+    pwd_hash = get_password_hash(user["id"])
+    if not pwd_hash or not verify_password(pwd_hash, password):
+        raise HTTPException(status_code=403, detail="mot de passe incorrect")
+    delete_account(user["id"])                 # efface TOUT, en une transaction
+    end_session(hermes_session)                # la session ne vaut plus rien
+    response.delete_cookie(SESSION_COOKIE, path="/")
+    return {"deleted": True}
 
 
-def require_admin(user: dict = Depends(current_user)):
-    """Laisse passer seulement un rôle 'admin' (vérifié en base), sinon 403."""
-    if user.get("role") != "admin":
-        raise HTTPException(status_code=403, detail="accès réservé aux administrateurs")
-    return user
+@app.get("/confidentialite", response_class=HTMLResponse)
+def privacy(request: Request):
+    """Page de confidentialité (RGPD dès la conception) : données collectées,
+    finalités, durée de conservation, minimisation et droit à l'effacement."""
+    return templates.TemplateResponse(request, "confidentialite.html", {})
 
 
 @app.get("/admin/users")
@@ -451,7 +493,7 @@ def admin_list_users(admin: dict = Depends(require_admin)):
 # 2FA par TOTP (La double clé). Secret TOTP stocké côté serveur ; activation
 # confirmée par un premier code ; codes de secours hachés, à usage unique.
 # ---------------------------------------------------------------------------
-@app.post("/auth/2fa/setup")
+@app.post("/auth/2fa/setup", dependencies=[Depends(csrf_protect)])
 def totp_setup(user: dict = Depends(current_user)):
     """Démarre l'activation 2FA : génère un secret TOTP + des codes de secours.
 
@@ -491,7 +533,7 @@ def totp_qr(user: dict = Depends(current_user)):
     return StreamingResponse(buf, media_type="image/png")
 
 
-@app.post("/auth/2fa/confirm")
+@app.post("/auth/2fa/confirm", dependencies=[Depends(csrf_protect)])
 def totp_confirm(user: dict = Depends(current_user), code: str = Body(..., embed=True)):
     """Confirme l'activation : l'utilisateur prouve qu'il a scanné le QR."""
     row = get_totp(user["id"])
@@ -502,10 +544,14 @@ def totp_confirm(user: dict = Depends(current_user), code: str = Body(..., embed
     return {"totp_enabled": True}
 
 
-@app.post("/auth/2fa/disable")
+@app.post("/auth/2fa/disable", dependencies=[Depends(csrf_protect)])
 def totp_disable(user: dict = Depends(current_user)):
     """Téléphone perdu (après connexion par code de secours) : on coupe la 2FA
-    et on invalide les anciens codes, pour pouvoir ré-enrôler un nouveau secret."""
+    et on invalide les anciens codes, pour pouvoir ré-enrôler un nouveau secret.
+
+    Désactiver la 2FA est une action qui MODIFIE la sécurité du compte → comme
+    toute écriture, elle exige le jeton anti-CSRF (un site tiers ne peut pas la
+    déclencher à l'insu d'un utilisateur connecté)."""
     disable_totp(user["id"])
     return {"totp_enabled": False}
 
@@ -615,11 +661,14 @@ def update_profile(user: dict = Depends(current_user), phone: str = Body(..., em
 
 
 @app.post("/upload")
-async def upload(file: UploadFile):
-    """Upload verrouillé : liste blanche, contenu vérifié, renommage, taille max.
+async def upload(file: UploadFile, user: dict = Depends(current_user)):
+    """Upload verrouillé : AUTHENTIFIÉ, liste blanche, contenu vérifié, renommage, taille max.
 
-    Un script renommé en .jpg est refusé : on reconnaît le fichier à son CONTENU
-    (magic bytes), pas à son nom. Un .svg (XML) est refusé aussi.
+    Réservé aux utilisateurs connectés (plus d'upload anonyme) ; la taille est
+    aussi plafonnée EN AMONT par Caddy (request_body max_size), pour couper la
+    connexion avant même de bufferiser un gros fichier. Un script renommé en .jpg
+    est refusé : on reconnaît le fichier à son CONTENU (magic bytes), pas à son
+    nom. Un .svg (XML) est refusé aussi.
     """
     content = await file.read()
     try:
@@ -659,19 +708,26 @@ def get_file(file_id: str):
 # Codes de réponse à documenter en plus du 200, par (méthode, chemin).
 _EXTRA_RESPONSES = {
     ("get", "/health"): {503: "base de données indisponible"},
+    ("get", "/api/users/lookup"): {401: "non connecté"},
+    ("get", "/api/search"): {401: "non connecté"},
     ("post", "/auth/register"): {400: "mot de passe trop court (12 car. min.)",
                                  409: "e-mail déjà utilisé"},
     ("post", "/auth/login"): {401: "identifiants invalides, ou code 2FA requis/invalide",
                               429: "trop de tentatives (limitation)"},
     ("get", "/auth/csrf"): {401: "non connecté"},
     ("get", "/auth/me"): {401: "non connecté"},
+    ("delete", "/auth/me"): {401: "non connecté",
+                             403: "jeton CSRF manquant/invalide, ou mot de passe incorrect"},
     ("get", "/admin/users"): {401: "non connecté",
                               403: "accès réservé aux administrateurs"},
-    ("post", "/auth/2fa/setup"): {401: "non connecté"},
+    ("post", "/auth/2fa/setup"): {401: "non connecté",
+                                  403: "jeton CSRF manquant/invalide ou origine refusée"},
     ("get", "/auth/2fa/qr.png"): {401: "non connecté",
                                   404: "aucun secret 2FA en cours"},
-    ("post", "/auth/2fa/confirm"): {400: "code invalide", 401: "non connecté"},
-    ("post", "/auth/2fa/disable"): {401: "non connecté"},
+    ("post", "/auth/2fa/confirm"): {400: "code invalide", 401: "non connecté",
+                                    403: "jeton CSRF manquant/invalide"},
+    ("post", "/auth/2fa/disable"): {401: "non connecté",
+                                    403: "jeton CSRF manquant/invalide"},
     ("post", "/notes"): {401: "non connecté",
                          403: "jeton CSRF manquant/invalide ou origine refusée"},
     ("get", "/notes"): {401: "non connecté"},
@@ -691,14 +747,18 @@ _EXTRA_RESPONSES = {
     ("put", "/auth/profile"): {400: "numéro invalide",
                                401: "non connecté",
                                403: "jeton CSRF manquant/invalide"},
-    ("post", "/upload"): {400: "fichier refusé (type, contenu ou taille)"},
+    ("post", "/upload"): {400: "fichier refusé (type, contenu ou taille)",
+                          401: "non connecté"},
     ("get", "/files/{file_id}"): {404: "introuvable"},
 }
 
 # Routes qui exigent un cookie de session (→ security: cookieAuth).
 _PROTECTED = {
+    ("get", "/api/users/lookup"), ("get", "/api/search"),
     ("get", "/auth/csrf"), ("post", "/auth/logout"), ("get", "/auth/me"),
+    ("delete", "/auth/me"),
     ("get", "/admin/users"),
+    ("post", "/upload"),
     ("post", "/auth/2fa/setup"), ("get", "/auth/2fa/qr.png"),
     ("post", "/auth/2fa/confirm"), ("post", "/auth/2fa/disable"),
     ("post", "/notes"), ("get", "/notes"),

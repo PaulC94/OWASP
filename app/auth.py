@@ -134,6 +134,12 @@ def is_locked(key: str) -> bool:
 
 def register_failure(key: str) -> None:
     now = time.time()
+    # Nettoyage opportuniste : on jette les compteurs déjà expirés pour que le
+    # dictionnaire ne gonfle pas indéfiniment (sinon une clé reste en mémoire
+    # pour chaque e-mail/IP jamais revu). En production multi-instances, ce
+    # compteur vivrait dans Redis (partagé + TTL), pas en mémoire de process.
+    for stale in [k for k, r in _attempts.items() if now > r["until"]]:
+        _attempts.pop(stale, None)
     rec = _attempts.get(key)
     if not rec or now > rec["until"]:
         rec = {"count": 0, "until": now + WINDOW_SECONDS}

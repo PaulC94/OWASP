@@ -16,9 +16,17 @@ Principes (cf. cours J4 « Chiffrer avec AES-256-GCM, au repos ») :
 Format stocké (puis encodé base64) :  [1 octet version] · [12 octets IV] · [chiffré+tag]
 """
 import base64
+import binascii
 import os
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+# Aide affichée quand ENCRYPTION_KEY est absente ou mal formée : la commande
+# exacte pour en générer une valide (jamais de valeur d'exemple à recopier).
+_KEY_HINT = (
+    "Générez-en une VRAIE avec : "
+    "python3 -c \"import os,base64;print('1:'+base64.b64encode(os.urandom(32)).decode())\""
+)
 
 
 def _load_keys() -> dict[int, bytes]:
@@ -34,10 +42,25 @@ def _load_keys() -> dict[int, bytes]:
         if not part:
             continue
         version, b64 = part.split(":", 1) if ":" in part else ("1", part)
-        key = base64.b64decode(b64)
+        # Validation EXPLICITE avec un message clair (et SANS traceback) : une
+        # clé mal formée ne doit pas planter au démarrage sur une pile d'appels
+        # cryptique qui divulgue la structure interne.
+        try:
+            key = base64.b64decode(b64, validate=True)
+        except (binascii.Error, ValueError):
+            raise RuntimeError(
+                f"ENCRYPTION_KEY invalide : « {b64} » n'est pas du base64. {_KEY_HINT}"
+            ) from None
         if len(key) != 32:
-            raise RuntimeError("ENCRYPTION_KEY : chaque clé doit faire 32 octets (AES-256)")
-        keys[int(version)] = key
+            raise RuntimeError(
+                f"ENCRYPTION_KEY invalide : clé de {len(key)} octets, 32 attendus (AES-256). {_KEY_HINT}"
+            )
+        try:
+            keys[int(version)] = key
+        except ValueError:
+            raise RuntimeError(
+                f"ENCRYPTION_KEY invalide : la version « {version} » doit être un entier. {_KEY_HINT}"
+            ) from None
     return keys
 
 

@@ -24,9 +24,12 @@ psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<-E
         used      BOOLEAN NOT NULL DEFAULT false
     );
 
-    -- Données de démo. Mots de passe hachés en Argon2id (jamais en clair).
-    -- Identifiants de démo : alice (admin) = AdminForteresse2024
-    --                        bob   (user)  = MembreForteresse2024
+    -- Comptes de DÉMONSTRATION locaux (seedés une seule fois, au 1er démarrage,
+    -- quand le volume est vide — donc un contexte de dev, pas de prod).
+    -- Les mots de passe ne sont stockés et versionnés que sous forme de HASH
+    -- Argon2id (sens unique) : le dépôt ne contient AUCUN mot de passe en clair,
+    -- et un hash ne permet pas de se connecter. En production : pas de seed de
+    -- démo (ou mot de passe initial aléatoire via un secret NON versionné).
     INSERT INTO users (email, display_name, role, password_hash) VALUES
         ('alice@hermes.local', 'Alice', 'admin',
          '\$argon2id\$v=19\$m=65536,t=3,p=4\$2dMA71tNFuoxNvBbyLHhyw\$E3VL6JPzEBErhPILsBblrfwGqb391PCVuLEg78NG1bI'),
@@ -79,5 +82,11 @@ psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<-E
     GRANT USAGE, SELECT ON SEQUENCE messages_id_seq TO ${APP_DB_USER};
     -- UPDATE limité AUX COLONNES 2FA + téléphone chiffré (pas role/email/hash).
     GRANT UPDATE (totp_secret, totp_enabled, phone_enc) ON users TO ${APP_DB_USER};
+    -- RGPD « Effacer pour de vrai » : le droit à l'effacement exige de pouvoir
+    -- SUPPRIMER le compte et ses données. On accorde DELETE UNIQUEMENT là où il
+    -- le faut (users, backup_codes, messages ; notes l'a déjà). L'endpoint
+    -- DELETE /auth/me n'efface JAMAIS que le compte APPELANT (id tiré de la
+    -- session) : le GRANT est la capacité, la logique applicative la borne à soi.
+    GRANT DELETE ON users, backup_codes, messages TO ${APP_DB_USER};
     -- Pas de DROP, pas de création de table, pas de superuser.
 EOSQL

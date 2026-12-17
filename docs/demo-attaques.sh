@@ -4,13 +4,17 @@
 # Lancer :  bash docs/demo-attaques.sh
 set -euo pipefail
 BASE="https://localhost"
+# Mots de passe des comptes de démo : NON versionnés. À fournir par l'environnement :
+#   HERMES_ALICE_PW=... HERMES_BOB_PW=... bash docs/demo-attaques.sh
+: "${HERMES_ALICE_PW:?Exportez HERMES_ALICE_PW et HERMES_BOB_PW (mots de passe des comptes de démo) avant de lancer}"
+: "${HERMES_BOB_PW:?Exportez HERMES_BOB_PW}"
 jq_id() { python3 -c 'import sys,json;print(json.load(sys.stdin)[sys.argv[1]][sys.argv[2]] if sys.argv[2] else json.load(sys.stdin)[sys.argv[1]])' "$@"; }
 code() { curl -sk -o /dev/null -w "%{http_code}" "$@"; }
 
 echo "=== Mise en place : Alice crée une note privée ==="
 AJAR=$(mktemp); BJAR=$(mktemp)
 curl -sk -c "$AJAR" -X POST "$BASE/auth/login" -H 'Content-Type: application/json' \
-  -d '{"email":"alice@hermes.local","password":"AdminForteresse2024"}' >/dev/null
+  -d "{\"email\":\"alice@hermes.local\",\"password\":\"$HERMES_ALICE_PW\"}" >/dev/null
 CSRF=$(curl -sk -b "$AJAR" "$BASE/auth/csrf" | python3 -c 'import sys,json;print(json.load(sys.stdin)["csrf_token"])')
 NID=$(curl -sk -b "$AJAR" -X POST "$BASE/notes" -H 'Content-Type: application/json' \
   -H "X-CSRF-Token: $CSRF" -d '{"title":"secret d_Alice","body":"prive"}' \
@@ -20,7 +24,7 @@ echo
 
 echo "=== ATTAQUE 1 — un autre id (IDOR) ==="
 curl -sk -c "$BJAR" -X POST "$BASE/auth/login" -H 'Content-Type: application/json' \
-  -d '{"email":"bob@hermes.local","password":"MembreForteresse2024"}' >/dev/null
+  -d "{\"email\":\"bob@hermes.local\",\"password\":\"$HERMES_BOB_PW\"}" >/dev/null
 echo "   Bob (connecté) demande la note d'Alice :  GET /notes/$NID"
 echo "   → HTTP $(code -b "$BJAR" "$BASE/notes/$NID")   (attendu : 404 — la note existe mais n'est pas à lui)"
 echo "   Défense : app/main.py:475  →  note[\"owner_id\"] != user[\"id\"]"

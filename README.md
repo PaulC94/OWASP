@@ -28,12 +28,16 @@ cadenas vert : relancer le navigateur après le script (il a installé la CA mkc
 
 Puis ouvrir **http://localhost:8000**.
 
-**Comptes de démo** (locaux, seedés — sans valeur réelle) :
+**Comptes de démo** (locaux, seedés au 1er démarrage — valables uniquement en local) :
 
-| Compte | E-mail | Mot de passe | Rôle |
-|---|---|---|---|
-| Alice | `alice@hermes.local` | `AdminForteresse2024` | admin |
-| Bob | `bob@hermes.local` | `MembreForteresse2024` | user |
+| Compte | E-mail | Rôle |
+|---|---|---|
+| Alice | `alice@hermes.local` | admin |
+| Bob | `bob@hermes.local` | user |
+
+Les mots de passe de ces comptes ne sont **pas versionnés** : le dépôt n'en stocke
+que le *hash* Argon2id (sens unique, inutilisable pour se connecter). Pour explorer
+l'application, créez votre propre compte via l'onglet **Créer un compte**.
 
 ## Les 8 briques
 

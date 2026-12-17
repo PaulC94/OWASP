@@ -8,6 +8,12 @@
 localhost:443 {
 	tls /certs/localhost+2.pem /certs/localhost+2-key.pem
 	header Strict-Transport-Security "max-age=31536000; includeSubDomains"
+	# Plafond de taille du corps AU PROXY : une requête plus lourde que 2 Mo est
+	# coupée ici, avant même d'atteindre l'app — pas de gros fichier bufferisé
+	# côté FastAPI (défense contre la saturation mémoire par upload anonyme/massif).
+	request_body {
+		max_size 2MB
+	}
 	reverse_proxy app:8000
 }
 

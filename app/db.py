@@ -131,6 +131,40 @@ def delete_note(note_id: int):
         conn.commit()
 
 
+def get_password_hash(user_id: int):
+    """Relit le hash du mot de passe (jamais renvoyé au client).
+
+    Sert à RE-CONFIRMER une action irréversible : avant d'effacer un compte, on
+    exige le mot de passe à nouveau — une session seule ne suffit pas.
+    """
+    with _connect() as conn, conn.cursor() as cur:
+        cur.execute("SELECT password_hash FROM users WHERE id = %s", (user_id,))
+        row = cur.fetchone()
+        return row["password_hash"] if row else None
+
+
+def delete_account(user_id: int):
+    """RGPD — « Effacer pour de vrai » : efface TOUTES les données personnelles.
+
+    Pas un drapeau « supprimé » qui laisserait les données en base : on fait de
+    VRAIS DELETE. Les clés étrangères (notes, codes de secours, messages) pointent
+    vers users SANS ON DELETE CASCADE, donc on supprime les enfants D'ABORD, puis
+    la ligne du compte — le tout dans UNE SEULE transaction : si une étape échoue,
+    rien n'est validé (tout ou rien), jamais d'effacement à moitié fait.
+
+    Ce qui disparaît : les notes, les codes de secours 2FA, les messages du mur,
+    puis le compte lui-même (e-mail, nom, hash du mot de passe, téléphone CHIFFRÉ,
+    secret 2FA). Les fichiers téléversés ne sont rattachés à AUCUN compte en base
+    (anonymes par minimisation) : il n'y a donc rien de personnel à y effacer.
+    """
+    with _connect() as conn, conn.cursor() as cur:
+        cur.execute("DELETE FROM notes WHERE owner_id = %s", (user_id,))
+        cur.execute("DELETE FROM backup_codes WHERE user_id = %s", (user_id,))
+        cur.execute("DELETE FROM messages WHERE author_id = %s", (user_id,))
+        cur.execute("DELETE FROM users WHERE id = %s", (user_id,))
+        conn.commit()
+
+
 # --- Texte PARTAGÉ : un message écrit par un utilisateur, lu par tous les
 #     utilisateurs connectés (mur public). On garde le lien vers l'auteur. ---
 def create_message(author_id: int, body: str):
