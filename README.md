@@ -4,13 +4,29 @@ Plateforme d'agents IA — API sécurisée. Projet du module Sécurité des appl
 
 ## Lancer l'app
 
+**Prérequis** : Docker (Docker Desktop ou OrbStack) ; pour le HTTPS, [mkcert](https://github.com/FiloSottile/mkcert).
+
+**1. Préparer secrets + certificats** (une seule fois). Le script crée `.env` (avec une
+`ENCRYPTION_KEY` et des mots de passe **générés**) et les certificats HTTPS locaux :
+
+- **Windows (PowerShell)** : `./scripts/setup.ps1`
+- **macOS / Linux** : `./scripts/setup.sh`
+
+**2. Lancer :**
+
 ```bash
-cp .env.example .env            # mettre un vrai mot de passe de base + une ENCRYPTION_KEY
 docker compose up --build       # app + caddy + db
 ```
 
-Puis ouvrir **https://localhost** (HTTPS servi par Caddy).
-Pour le cadenas vert la première fois : `mkcert -install`, puis relancer le navigateur.
+Puis ouvrir **https://localhost** (comptes de démo ci-dessous). Première fois, pour le
+cadenas vert : relancer le navigateur après le script (il a installé la CA mkcert).
+
+**Sans mkcert (ex. machine d'audit) — mode HTTP simple**, sans Caddy ni certificats :
+
+- **Windows (PowerShell)** : `$env:APP_ENV="development"; docker compose up --build app db`
+- **macOS / Linux** : `APP_ENV=development docker compose up --build app db`
+
+Puis ouvrir **http://localhost:8000**.
 
 **Comptes de démo** (locaux, seedés — sans valeur réelle) :
 
