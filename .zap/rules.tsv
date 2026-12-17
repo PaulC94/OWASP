@@ -1,0 +1,17 @@
+# Tri des alertes OWASP ZAP (baseline) — rempart « Les Tours de Guet ».
+# Format : <idRègle>	<WARN|IGNORE|FAIL>	<commentaire/justification>
+# WARN = à surveiller ; IGNORE = faux positif justifié (ou couvert ailleurs) ;
+# FAIL = casse le pipeline. On documente CHAQUE décision : c'est le « tri ».
+#
+# NB : en CI, ZAP sonde l'app EN DIRECT (127.0.0.1:8000), SANS Caddy. Les en-têtes
+# posés par le proxy (HSTS) sont donc absents du scan CI : c'est attendu.
+10035	IGNORE	HSTS (Strict-Transport-Security) : ajouté par Caddy en prod, absent quand ZAP tape l'app sans le proxy TLS.
+10038	FAIL	Content-Security-Policy : l'app DOIT toujours envoyer une CSP (anti-XSS). Régression = échec.
+10021	FAIL	X-Content-Type-Options: nosniff : posé par le middleware, doit rester présent.
+10020	WARN	X-Frame-Options : l'anti-clickjacking est couvert par CSP frame-ancestors 'none' (équivalent moderne).
+10037	WARN	Fuite d'info via en-tête Server : cosmétique, à durcir côté Caddy si besoin.
+10015	WARN	Cache-Control absent sur certaines réponses : acceptable pour une API non cacheable.
+10096	IGNORE	Timestamp disclosure : faux positif (motifs ressemblant à des timestamps dans les assets).
+10109	IGNORE	Modern Web Application : information, pas une vulnérabilité.
+10063	WARN	Permissions-Policy : en-tête optionnel, amélioration possible.
+90022	WARN	Application Error Disclosure : vérifié — l'app renvoie une 500 NEUTRE (message générique + request_id), jamais de trace.

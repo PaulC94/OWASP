@@ -12,3 +12,10 @@ caddy/certs/
 # IDE JetBrains
 .idea/
 docs/sujet-j5.pdf
+
+# Tours de Guet : sorties runtime (journaux + rapports d'audit) et venv jetable
+logs/
+reports/
+.venv-audit/
+zap-report.*
+Adite - solo.pdf

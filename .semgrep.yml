@@ -1,0 +1,68 @@
+# Règles Semgrep MAISON — les invariants de sécurité de Hermès.
+# Objectif : si quelqu'un réintroduit une faille déjà corrigée (CORS large,
+# cookie non sécurisé, SQL par f-string, hachage faible, injection de commande…),
+# le pipeline la rattrape AVANT le merge. Ces règles sont la « barrière » du CI
+# (semgrep --error) : elles doivent rester vertes.
+rules:
+  - id: hermes-cors-wildcard
+    languages: [python]
+    severity: ERROR
+    message: >
+      CORS trop permissif : allow_origins avec "*" expose l'API à toute origine.
+      Garder une liste blanche d'origines EXACTES (cf. ALLOWED_ORIGINS).
+    patterns:
+      - pattern: CORSMiddleware
+      - pattern-inside: |
+          app.add_middleware($MW, ..., allow_origins=[..., "*", ...], ...)
+
+  - id: hermes-cookie-non-secure
+    languages: [python]
+    severity: ERROR
+    message: >
+      Cookie de session sans httponly/secure/samesite : un cookie de session doit
+      être httponly=True, secure=True (en prod) et samesite="lax" ou "strict".
+    pattern: $RESP.set_cookie("hermes_session", ..., samesite="none", ...)
+
+  - id: hermes-sql-fstring
+    languages: [python]
+    severity: ERROR
+    message: >
+      SQL construit par f-string/format : risque d'injection SQL. Utiliser des
+      requêtes PARAMÉTRÉES (execute(sql, params)), jamais d'interpolation.
+    patterns:
+      - pattern-either:
+          - pattern: $CUR.execute(f"...", ...)
+          - pattern: $CUR.execute("..." % ..., ...)
+          - pattern: $CUR.execute("...".format(...), ...)
+
+  - id: hermes-weak-hash-password
+    languages: [python]
+    severity: ERROR
+    message: >
+      Hachage faible (md5/sha1) : interdit pour les mots de passe. Utiliser
+      Argon2id (cf. app/auth.py).
+    patterns:
+      - pattern-either:
+          - pattern: hashlib.md5(...)
+          - pattern: hashlib.sha1(...)
+      - pattern-inside: |
+          def $F(...):
+            ...
+
+  - id: hermes-command-injection
+    languages: [python]
+    severity: ERROR
+    message: >
+      Exécution d'une commande via le shell : risque d'injection de commande.
+      Ne pas utiliser os.system / shell=True avec une entrée utilisateur.
+    pattern-either:
+      - pattern: os.system(...)
+      - pattern: subprocess.$M(..., shell=True, ...)
+
+  - id: hermes-debug-hardcoded
+    languages: [python]
+    severity: ERROR
+    message: >
+      debug=True codé en dur : en production, aucune trace technique ne doit
+      fuir. Le mode debug doit dépendre de l'environnement (APP_ENV).
+    pattern: FastAPI(..., debug=True, ...)

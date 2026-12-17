@@ -1,6 +1,13 @@
 # Hermès
 
+![Sécurité (Tours de Guet)](https://github.com/PaulC94/OWASP/actions/workflows/securite.yml/badge.svg)
+
 Plateforme d'agents IA — API sécurisée. Projet du module Sécurité des applications (La Forteresse).
+
+> **Sécurité en continu** : à chaque push, le pipeline CI rejoue SAST (Semgrep + Bandit),
+> scan de dépendances (pip-audit), tests d'attaque et DAST (OWASP ZAP). Détail et
+> correspondance avec les quêtes « Tours de Guet » : [`docs/tours-de-guet.md`](docs/tours-de-guet.md).
+> Avant de pousser, `./scripts/auto-audit.sh` rejoue le tout en local.
 
 ## Lancer l'app
 

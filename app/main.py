@@ -43,6 +43,7 @@ from app.db import (
     mark_backup_code_used,
 )
 from app import crypto
+from app import security_log
 from app.storage import UPLOAD_DIR, save_upload, UploadError
 from app.auth import (
     hash_password,
@@ -75,6 +76,17 @@ COOKIE_SECURE = not DEBUG
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger("hermes")
 
+# « Fermé en cas de panne » (fail-closed) : en PRODUCTION, l'app REFUSE de démarrer
+# dans un état non sûr plutôt que de tourner en mode dégradé « ouvert ». Une config
+# de sécurité manquante (ici la clé de chiffrement AES-256-GCM du champ sensible)
+# est traitée comme une panne : on s'arrête net, on ne sert aucune requête. Mieux
+# vaut un service indisponible qu'un service qui tourne sans son chiffrement.
+if APP_ENV == "production" and not os.environ.get("ENCRYPTION_KEY"):
+    raise RuntimeError(
+        "Démarrage refusé (fail-closed) : ENCRYPTION_KEY absente en production. "
+        "L'app ne sert pas de requêtes sans le chiffrement du champ sensible."
+    )
+
 app = FastAPI(
     title="Hermes",
     version="1.0.0",
@@ -105,6 +117,15 @@ async def handle_unexpected(request: Request, exc: Exception):
     """
     request_id = uuid.uuid4().hex[:12]
     logger.exception("[%s] erreur non gérée sur %s %s", request_id, request.method, request.url.path)
+    # Toute 500 laisse une trace dans le journal de sécurité (une erreur non gérée
+    # peut trahir un fuzzing / une tentative d'injection).
+    security_log.log_event(
+        security_log.UNHANDLED_ERROR,
+        ip=security_log.client_ip(request),
+        path=request.url.path,
+        request_id=request_id,
+        detail=type(exc).__name__,
+    )
     return JSONResponse(
         status_code=500,
         content={"error": "Une erreur interne est survenue.", "request_id": request_id},
@@ -199,21 +220,30 @@ def swagger_ui():
 # champ JSON) : seul le rôle stocké en base fait foi. (Défini tôt pour servir de
 # dépendance à toutes les routes qui suivent, /api/* comprises.)
 # ---------------------------------------------------------------------------
-def current_user(hermes_session: str = Cookie(None)):
+def current_user(request: Request, hermes_session: str = Cookie(None)):
     """Résout l'utilisateur à partir de la session serveur, ou 401."""
     uid = session_user_id(hermes_session)
     if not uid:
+        security_log.log_event(security_log.UNAUTHORIZED,
+                               ip=security_log.client_ip(request), path=request.url.path)
         raise HTTPException(status_code=401, detail="non connecté")
     user = get_user_by_id(uid)  # relecture du rôle en base (source autoritaire)
     if not user:
+        security_log.log_event(security_log.UNAUTHORIZED,
+                               ip=security_log.client_ip(request), path=request.url.path)
         raise HTTPException(status_code=401, detail="non connecté")
     return user
 
 
-def require_admin(user: dict = Depends(current_user)):
+def require_admin(request: Request, user: dict = Depends(current_user)):
     """Laisse passer seulement un rôle 'admin' (vérifié en base), sinon 403."""
     if user.get("role") != "admin":
+        # Tentative d'élévation de privilège : trace dans le journal d'attaque.
+        security_log.log_event(security_log.FORBIDDEN, ip=security_log.client_ip(request),
+                               user_id=user.get("id"), path=request.url.path)
         raise HTTPException(status_code=403, detail="accès réservé aux administrateurs")
+    security_log.log_event(security_log.ADMIN_ACCESS, ip=security_log.client_ip(request),
+                           user_id=user.get("id"), path=request.url.path)
     return user
 
 
@@ -330,6 +360,8 @@ def login(request: Request, response: Response, email: str = Body(...),
     client_ip = request.client.host if request.client else "unknown"
     keys = [f"email:{email}", f"ip:{client_ip}"]
     if any(is_locked(k) for k in keys):
+        security_log.log_event(security_log.ACCOUNT_LOCKED, ip=client_ip, email=email,
+                               path="/auth/login")
         raise HTTPException(
             status_code=429,
             detail=f"trop de tentatives (max {MAX_ATTEMPTS}) — réessayez plus tard",
@@ -345,6 +377,8 @@ def login(request: Request, response: Response, email: str = Body(...),
     if not ok:
         for k in keys:
             register_failure(k)
+        security_log.log_event(security_log.LOGIN_FAILURE, ip=client_ip, email=email,
+                               path="/auth/login")
         raise HTTPException(status_code=401, detail=_LOGIN_ERROR)
 
     # 2e facteur : si la 2FA est activée, le mot de passe seul ne suffit pas.
@@ -352,11 +386,15 @@ def login(request: Request, response: Response, email: str = Body(...),
     if totp_row and totp_row["totp_enabled"] and not _second_factor_ok(account["id"], code):
         for k in keys:
             register_failure(k)
+        security_log.log_event(security_log.TWO_FACTOR_FAILURE, ip=client_ip, email=email,
+                               user_id=account["id"], path="/auth/login")
         raise HTTPException(status_code=401, detail="code à deux facteurs requis ou invalide")
 
     for k in keys:
         reset_failures(k)  # succès : on remet les compteurs à zéro
     token = new_session(account["id"])  # identifiant NEUF à chaque connexion
+    security_log.log_event(security_log.LOGIN_SUCCESS, ip=client_ip, email=email,
+                           user_id=account["id"], path="/auth/login")
     # Cookie de session DURCI :
     #   httponly  → inaccessible au JavaScript (le vol par XSS ne donne pas la session)
     #   secure    → envoyé seulement sur HTTPS (jamais en clair sur le réseau)
@@ -376,9 +414,12 @@ def login(request: Request, response: Response, email: str = Body(...),
 
 
 @app.post("/auth/logout")
-def logout(response: Response, hermes_session: str = Cookie(None)):
+def logout(request: Request, response: Response, hermes_session: str = Cookie(None)):
+    uid = session_user_id(hermes_session)
     end_session(hermes_session)
     response.delete_cookie(SESSION_COOKIE, path="/")
+    security_log.log_event(security_log.LOGOUT, ip=security_log.client_ip(request),
+                           user_id=uid, path="/auth/logout")
     return {"logged_out": True}
 
 
@@ -428,9 +469,13 @@ def csrf_protect(request: Request, hermes_session: str = Cookie(None),
     """
     origin = request.headers.get("origin")
     if origin and origin not in ALLOWED_ORIGINS:
+        security_log.log_event(security_log.CSRF_REJECTED, ip=security_log.client_ip(request),
+                               path=request.url.path, detail="origin")
         raise HTTPException(status_code=403, detail="origine non autorisée")
     submitted = request.headers.get("x-csrf-token")
     if not csrf_ok(hermes_session, submitted):
+        security_log.log_event(security_log.CSRF_REJECTED, ip=security_log.client_ip(request),
+                               path=request.url.path, detail="token")
         raise HTTPException(status_code=403, detail="jeton CSRF manquant ou invalide")
 
 
@@ -473,6 +518,8 @@ def delete_my_account(
     delete_account(user["id"])                 # efface TOUT, en une transaction
     end_session(hermes_session)                # la session ne vaut plus rien
     response.delete_cookie(SESSION_COOKIE, path="/")
+    security_log.log_event(security_log.ACCOUNT_DELETED, user_id=user["id"],
+                           path="/auth/me")
     return {"deleted": True}
 
 
@@ -661,7 +708,7 @@ def update_profile(user: dict = Depends(current_user), phone: str = Body(..., em
 
 
 @app.post("/upload")
-async def upload(file: UploadFile, user: dict = Depends(current_user)):
+async def upload(request: Request, file: UploadFile, user: dict = Depends(current_user)):
     """Upload verrouillé : AUTHENTIFIÉ, liste blanche, contenu vérifié, renommage, taille max.
 
     Réservé aux utilisateurs connectés (plus d'upload anonyme) ; la taille est
@@ -674,6 +721,9 @@ async def upload(file: UploadFile, user: dict = Depends(current_user)):
     try:
         saved = save_upload(file.filename or "", content)
     except UploadError as e:
+        # Fichier piégé refusé (type/contenu/taille) : signal d'attaque.
+        security_log.log_event(security_log.UPLOAD_REJECTED, ip=security_log.client_ip(request),
+                               user_id=user.get("id"), path="/upload", detail=str(e))
         raise HTTPException(status_code=400, detail=str(e))
     return {"accepted": True, **saved, "url": f"/files/{saved['id']}"}
 

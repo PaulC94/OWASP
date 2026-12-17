@@ -1,0 +1,142 @@
+name: Sécurité (Tours de Guet)
+
+# « La sécurité se vérifie seule à chaque push. »
+# Pipeline de sécurité automatique = la « tour automatique » qui veille :
+#   - SAST (Semgrep + Bandit) : analyse du code au repos,
+#   - scan des dépendances (pip-audit) : CVE connues dans les libs,
+#   - tests d'attaque (pytest) : les attaques connues échouent,
+#   - DAST (OWASP ZAP baseline) : l'app en marche est sondée de l'extérieur.
+# Chaque étape produit un rapport téléchargeable (artifact).
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:   # exécution manuelle depuis l'onglet Actions
+
+permissions:
+  contents: read
+  security-events: write   # pour publier le SARIF Semgrep dans l'onglet Security
+
+jobs:
+  # --- SAST : Semgrep (règles maison + référentiels OWASP) ---
+  sast-semgrep:
+    name: SAST · Semgrep
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install semgrep
+      # Scan complet (règles maison + référentiels), rapport SARIF archivé.
+      - name: Semgrep (rapport complet)
+        run: >
+          semgrep scan
+          --config .semgrep.yml
+          --config p/python
+          --config p/security-audit
+          --config p/owasp-top-ten
+          --sarif --output semgrep.sarif --metrics=off app/
+        continue-on-error: true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rapport-semgrep
+          path: semgrep.sarif
+      # Barrière : nos règles maison, elles, DOIVENT passer (sinon le push casse).
+      - name: Semgrep (barrière · règles maison)
+        run: semgrep scan --config .semgrep.yml --error --metrics=off app/
+
+  # --- SAST : Bandit (spécifique Python) ---
+  sast-bandit:
+    name: SAST · Bandit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install bandit
+      - name: Bandit
+        run: bandit -r app/ -ll -f txt -o bandit-report.txt && cat bandit-report.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rapport-bandit
+          path: bandit-report.txt
+
+  # --- Scan des dépendances : pip-audit (CVE connues) ---
+  dependances-saines:
+    name: Dépendances saines · pip-audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pip-audit
+      - name: pip-audit (rapport)
+        run: pip-audit -r requirement.txt --desc 2>&1 | tee pip-audit-report.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rapport-pip-audit
+          path: pip-audit-report.txt
+
+  # --- Tests d'attaque : les attaques connues doivent échouer ---
+  tests:
+    name: Tests d'attaque · pytest
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirement.txt -r requirements-dev.txt
+      - name: pytest
+        env:
+          APP_ENV: development   # pas de HTTPS de confiance en CI
+        run: pytest -q
+
+  # --- DAST : OWASP ZAP baseline contre l'app en marche ---
+  dast-zap:
+    name: DAST · OWASP ZAP (baseline)
+    runs-on: ubuntu-latest
+    needs: [tests]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lancer la stack (db + app, sans Caddy/TLS en CI)
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci-postgres-pwd
+          POSTGRES_DB: hermes
+          APP_DB_USER: hermes_app
+          APP_DB_PASSWORD: ci-app-pwd
+          APP_ENV: development
+          # Clé de test AES-256-GCM (32 octets base64) — CI uniquement.
+          ENCRYPTION_KEY: "1:MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE="
+        run: |
+          cat > .env <<EOF
+          POSTGRES_USER=$POSTGRES_USER
+          POSTGRES_PASSWORD=$POSTGRES_PASSWORD
+          POSTGRES_DB=$POSTGRES_DB
+          APP_DB_USER=$APP_DB_USER
+          APP_DB_PASSWORD=$APP_DB_PASSWORD
+          APP_ENV=$APP_ENV
+          ENCRYPTION_KEY=$ENCRYPTION_KEY
+          EOF
+          docker compose up -d db app
+          # Attendre que l'app réponde sur la loopback.
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:8000/health && break
+            sleep 2
+          done
+      - name: ZAP baseline
+        uses: zaproxy/action-baseline@v0.12.0
+        with:
+          target: "http://127.0.0.1:8000"
+          rules_file_name: ".zap/rules.tsv"
+          cmd_options: "-a"
+          fail_action: false   # rapport informatif ; le tri se fait dans .zap/rules.tsv
+      - name: Logs de l'app (journal de sécurité)
+        if: always()
+        run: docker compose logs app || true

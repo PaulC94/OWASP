@@ -1,0 +1,26 @@
+# Dépendances saines — mise à jour automatique + alertes de sécurité.
+# Dependabot ouvre une PR quand une dépendance a une version plus sûre/récente :
+# le dépôt ne « pourrit » pas et les CVE sont corrigées sans veille manuelle.
+version: 2
+updates:
+  # Dépendances Python de l'app (FastAPI, cryptography, argon2-cffi, …).
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    labels: ["dépendances", "sécurité"]
+
+  # Actions du pipeline CI (checkout, setup-python, zap, …).
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    labels: ["ci", "sécurité"]
+
+  # Images de base des conteneurs (python:3.12-slim, postgres:16, caddy:2).
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    labels: ["docker", "sécurité"]
