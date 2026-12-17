@@ -83,6 +83,8 @@ jobs:
           path: pip-audit-report.txt
 
   # --- Tests d'attaque : les attaques connues doivent échouer ---
+  # Les tests tapent une app EN MARCHE (client HTTP) : on démarre donc la stack
+  # (db + app, sans Caddy/TLS) avant pytest, exactement comme le job ZAP.
   tests:
     name: Tests d'attaque · pytest
     runs-on: ubuntu-latest
@@ -91,11 +93,40 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -r requirement.txt -r requirements-dev.txt
+      - run: pip install -r requirements-dev.txt   # pytest + httpx (client HTTP)
+      - name: Lancer la stack (db + app, sans Caddy/TLS en CI)
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci-postgres-pwd
+          POSTGRES_DB: hermes
+          APP_DB_USER: hermes_app
+          APP_DB_PASSWORD: ci-app-pwd
+          APP_ENV: development   # pas de HTTPS de confiance en CI (cookie non-secure)
+          # Clé de test AES-256-GCM (32 octets base64) — CI uniquement.
+          ENCRYPTION_KEY: "1:MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE="
+        run: |
+          cat > .env <<EOF
+          POSTGRES_USER=$POSTGRES_USER
+          POSTGRES_PASSWORD=$POSTGRES_PASSWORD
+          POSTGRES_DB=$POSTGRES_DB
+          APP_DB_USER=$APP_DB_USER
+          APP_DB_PASSWORD=$APP_DB_PASSWORD
+          APP_ENV=$APP_ENV
+          ENCRYPTION_KEY=$ENCRYPTION_KEY
+          EOF
+          docker compose up -d db app
+          # Attendre que l'app réponde sur la loopback.
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:8000/health && break
+            sleep 2
+          done
       - name: pytest
         env:
-          APP_ENV: development   # pas de HTTPS de confiance en CI
+          BASE_URL: http://127.0.0.1:8000
         run: pytest -q
+      - name: Logs de l'app (journal de sécurité)
+        if: always()
+        run: docker compose logs app || true
 
   # --- DAST : OWASP ZAP baseline contre l'app en marche ---
   dast-zap:
