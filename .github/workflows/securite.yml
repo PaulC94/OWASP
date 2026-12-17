@@ -38,7 +38,7 @@ jobs:
           --config p/owasp-top-ten
           --sarif --output semgrep.sarif --metrics=off app/
         continue-on-error: true
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: rapport-semgrep
           path: semgrep.sarif
@@ -58,7 +58,7 @@ jobs:
       - run: pip install bandit
       - name: Bandit
         run: bandit -r app/ -ll -f txt -o bandit-report.txt && cat bandit-report.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: rapport-bandit
@@ -76,7 +76,7 @@ jobs:
       - run: pip install pip-audit
       - name: pip-audit (rapport)
         run: pip-audit -r requirement.txt --desc 2>&1 | tee pip-audit-report.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: rapport-pip-audit
