@@ -23,7 +23,7 @@ pydantic==2.14.4
 pydantic_core==2.50.5
 PyOTP==2.12.5
 python-dotenv==1.2.4
-python-multipart==0.0.36
+python-multipart==0.0.37
 PyYAML==6.0.5
 qrcode==8.3.1
 starlette==1.10.0
